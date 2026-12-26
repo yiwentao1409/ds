@@ -22,7 +22,11 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.1.1'
-
+      - name: Fix line endings
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dos2unix
+          dos2unix setup.sh
       - name: Generate project files
         run: bash setup.sh
 
