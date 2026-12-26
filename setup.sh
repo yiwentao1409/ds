@@ -5,6 +5,7 @@ mkdir -p src/main/java/com/example/titaneraser/mixin
 mkdir -p src/main/resources/META-INF
 mkdir -p src/main/resources/assets/titaneraser/lang
 mkdir -p src/main/resources/assets/titaneraser/models/item
+mkdir -p src/main/resources/assets/titaneraser/textures/item
 
 # ---------- settings.gradle ----------
 cat > settings.gradle << 'EOF'
@@ -138,7 +139,7 @@ mod_license=MIT
 mod_version=1.0.0
 mod_group_id=com.example.titaneraser
 mod_authors=YourName
-mod_description=Code-level existence overwrite artifact.
+mod_description=Code-level existence overwrite artifact with custom texture.
 EOF
 
 # ---------- mixins.json ----------
@@ -150,6 +151,7 @@ cat > src/main/resources/titaneraser.mixins.json << 'EOF'
   "compatibilityLevel": "JAVA_17",
   "refmap": "titaneraser.refmap.json",
   "mixins": [
+    "PlayerMixin",
     "EntityMixin",
     "LivingEntityMixin"
   ],
@@ -163,26 +165,113 @@ EOF
 cat > src/main/java/com/example/titaneraser/OverwriteManager.java << 'EOF'
 package com.example.titaneraser;
 
-import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class OverwriteManager {
     private static final String TAG = "TitanEraserOverwritten";
+    private static final Map<UUID, Integer> OVERWRITTEN = new ConcurrentHashMap<>();
 
     private OverwriteManager() {}
 
     public static void mark(LivingEntity entity) {
-        CompoundTag data = entity.getPersistentData();
-        data.putBoolean(TAG, true);
+        if (entity == null) return;
+        try {
+            entity.getPersistentData().putBoolean(TAG, true);
+        } catch (Throwable ignored) {}
+        OVERWRITTEN.putIfAbsent(entity.getUUID(), 0);
     }
 
     public static boolean isOverwritten(LivingEntity entity) {
         if (entity == null) return false;
-        return entity.getPersistentData().getBoolean(TAG);
+        if (OVERWRITTEN.containsKey(entity.getUUID())) return true;
+        try {
+            return entity.getPersistentData().getBoolean(TAG);
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
-    public static void clear(LivingEntity entity) {
-        entity.getPersistentData().remove(TAG);
+    public static int incrementAndGetTicks(LivingEntity entity) {
+        return OVERWRITTEN.merge(entity.getUUID(), 1, Integer::sum);
+    }
+
+    public static int getTicks(LivingEntity entity) {
+        return OVERWRITTEN.getOrDefault(entity.getUUID(), 0);
+    }
+
+    public static void instakill(LivingEntity target, Player attacker) {
+        if (target == null || target.level().isClientSide) return;
+        if (attacker != null && target == attacker) return;
+
+        mark(target);
+
+        try {
+            target.removeAllEffects();
+        } catch (Throwable ignored) {}
+        try {
+            target.setAbsorptionAmount(0.0F);
+        } catch (Throwable ignored) {}
+
+        DamageSource source = attacker != null
+                ? target.damageSources().playerAttack(attacker)
+                : target.damageSources().genericKill();
+
+        try {
+            target.setHealth(0.0F);
+        } catch (Throwable ignored) {}
+
+        try {
+            if (target.isAlive()) {
+                target.die(source);
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            if (target.isAlive()) {
+                target.kill();
+            }
+        } catch (Throwable ignored) {}
+
+        try {
+            if (target.isAlive() && getTicks(target) > 10) {
+                target.remove(Entity.RemovalReason.KILLED);
+            }
+        } catch (Throwable ignored) {}
+    }
+}
+EOF
+
+# ---------- PlayerMixin.java ----------
+cat > src/main/java/com/example/titaneraser/mixin/PlayerMixin.java << 'EOF'
+package com.example.titaneraser.mixin;
+
+import com.example.titaneraser.OverwriteManager;
+import com.example.titaneraser.TitanEraserSword;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Mixin(value = Player.class, priority = Integer.MAX_VALUE - 100)
+public abstract class PlayerMixin {
+
+    @Inject(method = "attack", at = @At("HEAD"))
+    private void titaneraser$attack(Entity target, CallbackInfo ci) {
+        Player self = (Player) (Object) this;
+        if (target instanceof LivingEntity living
+                && self.getMainHandItem().getItem() instanceof TitanEraserSword) {
+            OverwriteManager.instakill(living, self);
+        }
     }
 }
 EOF
@@ -199,7 +288,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(Entity.class)
+@Mixin(value = Entity.class, priority = Integer.MAX_VALUE - 100)
 public abstract class EntityMixin {
 
     @Inject(method = "isAlive", at = @At("HEAD"), cancellable = true)
@@ -207,6 +296,16 @@ public abstract class EntityMixin {
         Entity self = (Entity) (Object) this;
         if (self instanceof LivingEntity living && OverwriteManager.isOverwritten(living)) {
             cir.setReturnValue(false);
+        }
+    }
+
+    @Inject(method = "isRemoved", at = @At("HEAD"), cancellable = true)
+    private void titaneraser$isRemoved(CallbackInfoReturnable<Boolean> cir) {
+        Entity self = (Entity) (Object) this;
+        if (self instanceof LivingEntity living
+                && OverwriteManager.isOverwritten(living)
+                && OverwriteManager.getTicks(living) > 20) {
+            cir.setReturnValue(true);
         }
     }
 }
@@ -217,13 +316,18 @@ cat > src/main/java/com/example/titaneraser/mixin/LivingEntityMixin.java << 'EOF
 package com.example.titaneraser.mixin;
 
 import com.example.titaneraser.OverwriteManager;
+import com.example.titaneraser.TitanEraserSword;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(LivingEntity.class)
+@Mixin(value = LivingEntity.class, priority = Integer.MAX_VALUE - 100)
 public abstract class LivingEntityMixin {
 
     @Inject(method = "getHealth", at = @At("HEAD"), cancellable = true)
@@ -239,6 +343,41 @@ public abstract class LivingEntityMixin {
         LivingEntity self = (LivingEntity) (Object) this;
         if (OverwriteManager.isOverwritten(self)) {
             cir.setReturnValue(true);
+        }
+    }
+
+    @Inject(method = "isInvulnerableTo", at = @At("HEAD"), cancellable = true)
+    private void titaneraser$isInvulnerableTo(DamageSource source, CallbackInfoReturnable<Boolean> cir) {
+        if (source.getEntity() instanceof Player player
+                && player.getMainHandItem().getItem() instanceof TitanEraserSword) {
+            cir.setReturnValue(false);
+        }
+    }
+
+    @Inject(method = "tick", at = @At("HEAD"))
+    private void titaneraser$tick(CallbackInfo ci) {
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (self.level().isClientSide || !OverwriteManager.isOverwritten(self)) return;
+
+        int ticks = OverwriteManager.incrementAndGetTicks(self);
+        try {
+            self.setAbsorptionAmount(0.0F);
+        } catch (Throwable ignored) {}
+
+        try {
+            self.setHealth(0.0F);
+        } catch (Throwable ignored) {}
+
+        try {
+            if (self.isAlive() && !self.isDeadOrDying()) {
+                self.die(self.damageSources().genericKill());
+            }
+        } catch (Throwable ignored) {}
+
+        if (ticks > 10) {
+            try {
+                self.remove(Entity.RemovalReason.KILLED);
+            } catch (Throwable ignored) {}
         }
     }
 }
@@ -300,28 +439,10 @@ public class TitanEraserSword extends SwordItem {
 
     @Override
     public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {
-        if (target.level().isClientSide) return super.hurtEnemy(stack, target, attacker);
-        if (!(attacker instanceof Player player)) return super.hurtEnemy(stack, target, attacker);
-
-        // 先走一次正常命中（可能被泰坦减伤，但无所谓）
-        boolean hit = super.hurtEnemy(stack, target, attacker);
-
-        // 打上代码级“存在性覆写”标记
-        boolean firstMark = !OverwriteManager.isOverwritten(target);
-        OverwriteManager.mark(target);
-
-        if (firstMark) {
-            target.removeAllEffects();
-            target.setAbsorptionAmount(0.0F);
-            target.setHealth(0.0F);
-            // 直接尝试死亡流程；若被拦截，Mixin 会让下一 tick 的 tickDeath 兜底
-            try {
-                target.die(target.damageSources().playerAttack(player));
-            } catch (Exception ignored) {
-            }
+        if (!target.level().isClientSide && attacker instanceof Player player) {
+            OverwriteManager.instakill(target, player);
         }
-
-        return hit;
+        return super.hurtEnemy(stack, target, attacker);
     }
 }
 EOF
@@ -333,23 +454,23 @@ package com.example.titaneraser;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
 @Mod.EventBusSubscriber(modid = TitanEraserMod.MODID)
 public class TitanEraserEvents {
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
     public static void onLivingHurt(LivingHurtEvent event) {
         if (!(event.getSource().getEntity() instanceof Player player)) return;
         if (!(player.getMainHandItem().getItem() instanceof TitanEraserSword)) return;
 
         LivingEntity target = event.getEntity();
-        if (target == player || !target.isAlive()) return;
+        if (target == player || target.level().isClientSide) return;
 
         event.setAmount(Float.MAX_VALUE);
-        target.setAbsorptionAmount(0.0F);
-        OverwriteManager.mark(target);
+        OverwriteManager.instakill(target, player);
     }
 }
 EOF
@@ -418,5 +539,69 @@ run/
 .idea/
 .vscode/
 EOF
+
+# ---------- 生成 16x16 神器剑贴图（纯 Python 标准库，无外部依赖） ----------
+python3 << 'PYEOF'
+import os, struct, zlib
+
+width, height = 16, 16
+pixels = [[(0, 0, 0, 0) for _ in range(width)] for _ in range(height)]
+
+blade_core = (245, 250, 255, 255)   # 白青色剑芯
+blade_edge = (170, 40, 255, 255)    # 紫边
+guard      = (255, 190, 30, 255)    # 金色护手
+grip       = (70, 15, 95, 255)      # 深紫握柄
+pommel     = (255, 220, 60, 255)    # 金色剑首
+
+# 剑刃（从右下到左上）
+for i in range(8):
+    x = 5 + i
+    y = 10 - i
+    if 0 <= x < width and 0 <= y < height:
+        pixels[y][x] = blade_core
+        if x + 1 < width:
+            pixels[y][x + 1] = blade_edge
+        if y + 1 < height:
+            pixels[y + 1][x] = blade_edge
+
+# 剑尖
+for x, y in [(13, 1), (13, 2), (12, 1)]:
+    pixels[y][x] = blade_core if (x, y) == (13, 1) else blade_edge
+
+# 护手
+for x, y in [(4, 9), (5, 10), (6, 11), (7, 12), (5, 12), (6, 9), (7, 10), (8, 11), (3, 8), (4, 8)]:
+    if 0 <= x < width and 0 <= y < height:
+        pixels[y][x] = guard
+
+# 握柄
+for x, y in [(4, 11), (3, 12), (2, 13)]:
+    pixels[y][x] = grip
+
+# 剑首
+for x, y in [(1, 13), (1, 14), (2, 14)]:
+    pixels[y][x] = pommel
+
+raw = bytearray()
+for y in range(height):
+    raw.append(0)
+    for x in range(width):
+        r, g, b, a = pixels[y][x]
+        raw.extend(struct.pack('BBBB', r, g, b, a))
+
+def chunk(tag, data):
+    return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+
+png = b'\x89PNG\r\n\x1a\n'
+png += chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0))
+png += chunk(b'IDAT', zlib.compress(bytes(raw)))
+png += chunk(b'IEND', b'')
+
+out_path = 'src/main/resources/assets/titaneraser/textures/item/titan_eraser.png'
+os.makedirs(os.path.dirname(out_path), exist_ok=True)
+with open(out_path, 'wb') as f:
+    f.write(png)
+
+print(f"Generated texture: {out_path} ({len(png)} bytes)")
+PYEOF
 
 echo "Files generated in $(pwd)"
