@@ -8,7 +8,7 @@ cp -rn mdk/. .
 rm -rf mdk mdk.zip
 
 grep -rl "examplemod" --include="*.gradle" --include="*.properties" --include="*.toml" . | xargs -r sed -i 's/examplemod/divineartifacts/g' || true
-sed -i 's/^mod_version=.*/mod_version=1.7.0/' gradle.properties || true
+sed -i 's/^mod_version=.*/mod_version=1.7.1/' gradle.properties || true
 
 rm -rf src/main/java
 mkdir -p src/main/java/com/example/divineartifacts/mixin
@@ -95,9 +95,16 @@ public final class BladeUtil {
 
     private BladeUtil() {}
 
+    // 登录/构造阶段安全判断：任何异常都当作未持有
     public static boolean holding(Player p) {
-        return p.getMainHandItem().getItem() instanceof AnnihilationBladeItem
-                || p.getOffhandItem().getItem() instanceof AnnihilationBladeItem;
+        if (p == null) return false;
+        try {
+            if (p.level() == null || p.isRemoved()) return false;
+            return p.getMainHandItem().getItem() instanceof AnnihilationBladeItem
+                    || p.getOffhandItem().getItem() instanceof AnnihilationBladeItem;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static boolean executing() { return EX.get(); }
@@ -105,15 +112,18 @@ public final class BladeUtil {
     public static void end() { EX.set(false); }
 
     public static void strike(Level l, Vec3 pos, boolean visual) {
-        LightningBolt b = EntityType.LIGHTNING_BOLT.create(l);
-        if (b != null) {
-            b.moveTo(pos);
-            b.setVisualOnly(visual);
-            l.addFreshEntity(b);
-        }
+        if (l == null || l.isClientSide) return;
+        try {
+            LightningBolt b = EntityType.LIGHTNING_BOLT.create(l);
+            if (b != null) {
+                b.moveTo(pos);
+                b.setVisualOnly(visual);
+                l.addFreshEntity(b);
+            }
+        } catch (Throwable ignored) {}
     }
 
-    // 字段级抹除：直写血量 + removalReason，绕过任何重写/锁血/复活
+    // 字段级抹除：直写血量 + removalReason，绕过锁血/白名单/复活
     public static void erase(Entity t) {
         if (t == null) return;
 
@@ -125,7 +135,7 @@ public final class BladeUtil {
         begin();
         try {
             if (t instanceof LivingEntity l) {
-                l.invulnerableTime = 0;
+                try { l.invulnerableTime = 0; } catch (Throwable ignored) {}
                 try { l.hurt(l.level().damageSources().genericKill(), Float.MAX_VALUE); } catch (Throwable ignored) {}
                 if (!t.isRemoved()) {
                     try { l.getEntityData().set(LivingEntityAccessor.da$healthId(), 0.0f); } catch (Throwable ignored) {}
@@ -135,7 +145,6 @@ public final class BladeUtil {
                 }
             }
 
-            // 多部件 Boss：把每个 PartEntity 也标记为 KILLED
             try {
                 for (PartEntity<?> part : t.getParts()) {
                     if (part != null) ((EntityAccessor) part).da$setRemovalReason(Entity.RemovalReason.KILLED);
@@ -223,7 +232,7 @@ public class AnnihilationBladeItem extends SwordItem {
 
     @Override
     public void inventoryTick(ItemStack s, Level l, Entity e, int slot, boolean sel) {
-        if (sel && !l.isClientSide && e instanceof Player p)
+        if (sel && !l.isClientSide && e instanceof Player p && p.tickCount >= 20)
             p.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 40, 0, true, false));
     }
 
@@ -262,14 +271,15 @@ import java.util.List;
 
 @Mod.EventBusSubscriber(modid = DivineArtifacts.MODID)
 public class BladeHandlers {
+
     private static boolean shielded(Player p) {
-        return !BladeUtil.executing() && BladeUtil.holding(p);
+        return p != null && p.tickCount >= 20 && !BladeUtil.executing() && BladeUtil.holding(p);
     }
 
     @SubscribeEvent
     public static void onAttack(AttackEntityEvent e) {
         Player p = e.getEntity();
-        if (p.level().isClientSide) return;
+        if (p == null || p.level().isClientSide || p.tickCount < 20) return;
         ItemStack s = p.getMainHandItem();
         if (!(s.getItem() instanceof AnnihilationBladeItem)) return;
 
@@ -286,7 +296,7 @@ public class BladeHandlers {
     public static void onTick(TickEvent.PlayerTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         Player p = e.player;
-        if (p.level().isClientSide || !BladeUtil.holding(p)) return;
+        if (p == null || p.level().isClientSide || p.tickCount < 20 || !BladeUtil.holding(p)) return;
 
         if (p.getHealth() < p.getMaxHealth()) p.setHealth(p.getMaxHealth());
         p.invulnerableTime = 0;
@@ -295,7 +305,6 @@ public class BladeHandlers {
         p.setRemainingFireTicks(0);
         p.fallDistance = 0;
 
-        // 只清除负面效果，不清正面 buff
         try {
             p.getActiveEffects().stream()
                     .filter(x -> !x.getEffect().isBeneficial())
@@ -314,12 +323,12 @@ public class BladeHandlers {
         for (LivingEntity x : near) BladeUtil.erase(x);
     }
 
-    // 服务端兜底：防止 Boss 绕过事件直接写 removalReason/血量把玩家移除
+    // 服务端兜底：防止 Boss 直接写 removalReason/血量绕过事件
     @SubscribeEvent
     public static void onServerTick(TickEvent.ServerTickEvent e) {
         if (e.phase != TickEvent.Phase.END || e.getServer() == null) return;
         for (ServerPlayer p : e.getServer().getPlayerList().getPlayers()) {
-            if (!BladeUtil.holding(p)) continue;
+            if (p == null || p.tickCount < 20 || !BladeUtil.holding(p)) continue;
             try {
                 EntityAccessor acc = (EntityAccessor) (Entity) p;
                 if (acc.da$getRemovalReason() != null
@@ -429,6 +438,7 @@ public abstract class LivingEntityMixin {
     @Inject(method = "hurt", at = @At("HEAD"), cancellable = true)
     private void da$blockDamage(DamageSource src, float amt, CallbackInfoReturnable<Boolean> cir) {
         LivingEntity self = (LivingEntity) (Object) this;
+        if (self.tickCount < 20) return;
         if (!BladeUtil.executing() && self instanceof Player p && BladeUtil.holding(p))
             cir.setReturnValue(false);
     }
@@ -436,15 +446,17 @@ public abstract class LivingEntityMixin {
     @Inject(method = "setHealth", at = @At("HEAD"), cancellable = true)
     private void da$lockHealth(float amt, CallbackInfo ci) {
         LivingEntity self = (LivingEntity) (Object) this;
+        // 构造器与登录阶段直接放行，避免访问未初始化的 Player.inventory
+        if (self.tickCount < 20) return;
         if (!BladeUtil.executing() && self instanceof Player p && BladeUtil.holding(p) && amt < self.getMaxHealth()) {
             ci.cancel();
-            self.setHealth(self.getMaxHealth());
         }
     }
 
     @Inject(method = "die", at = @At("HEAD"), cancellable = true)
     private void da$blockDeath(DamageSource src, CallbackInfo ci) {
         LivingEntity self = (LivingEntity) (Object) this;
+        if (self.tickCount < 20) return;
         if (!BladeUtil.executing() && self instanceof Player p && BladeUtil.holding(p))
             ci.cancel();
     }
@@ -468,6 +480,7 @@ public abstract class PlayerMixin {
     @Inject(method = "hurt", at = @At("HEAD"), cancellable = true)
     private void da$blockDamage(DamageSource src, float amt, CallbackInfoReturnable<Boolean> cir) {
         Player self = (Player) (Object) this;
+        if (self.tickCount < 20) return;
         if (!BladeUtil.executing() && BladeUtil.holding(self))
             cir.setReturnValue(false);
     }
@@ -492,8 +505,11 @@ public abstract class EntityMixin {
     @Inject(method = "setRemoved", at = @At("HEAD"), cancellable = true)
     private void da$blockErasure(Entity.RemovalReason reason, CallbackInfo ci) {
         Entity self = (Entity) (Object) this;
+        if (!(self instanceof Player p)) return;
+        // 登录/初始化阶段不阻止移除
+        if (p.tickCount < 20) return;
         if ((reason == Entity.RemovalReason.KILLED || reason == Entity.RemovalReason.DISCARDED)
-                && !BladeUtil.executing() && self instanceof Player p && BladeUtil.holding(p)) {
+                && !BladeUtil.executing() && BladeUtil.holding(p)) {
 
             boolean vanilla = p instanceof ServerPlayer sp
                     && (sp.hasDisconnected() || sp.getServer() == null || !sp.getServer().isRunning());
@@ -542,7 +558,7 @@ license="MIT"
 
 [[mods]]
 modId="divineartifacts"
-version="1.7.0"
+version="1.7.1"
 displayName="Divine Artifacts"
 description='''Annihilation blade'''
 
