@@ -1,422 +1,51 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-mkdir -p src/main/java/com/example/titaneraser/mixin
-mkdir -p src/main/resources/META-INF
-mkdir -p src/main/resources/assets/titaneraser/lang
-mkdir -p src/main/resources/assets/titaneraser/models/item
-mkdir -p src/main/resources/assets/titaneraser/textures/item
+MDK_URL="https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.3.0/forge-1.20.1-47.3.0-mdk.zip"
+curl -fL --retry 3 -o mdk.zip "$MDK_URL"
+mkdir mdk && unzip -q mdk.zip -d mdk
+cp -rn mdk/. .
+rm -rf mdk mdk.zip
 
-# ---------- settings.gradle ----------
-cat > settings.gradle << 'EOF'
-pluginManagement {
-    repositories {
-        gradlePluginPortal()
-        maven { url = 'https://maven.minecraftforge.net/' }
-        maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
-    }
+grep -rl "examplemod" --include="*.gradle" --include="*.properties" --include="*.toml" . | xargs -r sed -i 's/examplemod/divineartifacts/g' || true
+sed -i 's/^mod_version=.*/mod_version=1.7.0/' gradle.properties || true
+
+rm -rf src/main/java
+mkdir -p src/main/java/com/example/divineartifacts/mixin
+
+cat > build.gradle.new <<'EOF'
+buildscript {
+    repositories { maven { url = 'https://repo.spongepowered.org/repository/maven-public/' } }
+    dependencies { classpath 'org.spongepowered:mixingradle:0.7.38' }
 }
 EOF
+cat build.gradle >> build.gradle.new
+cat >> build.gradle.new <<'EOF'
 
-# ---------- build.gradle ----------
-cat > build.gradle << 'EOF'
-plugins {
-    id 'eclipse'
-    id 'idea'
-    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
-    id 'org.spongepowered.mixin' version '0.7.+'
-}
-
-version = mod_version
-group = mod_group_id
-
-base {
-    archivesName = mod_id
-}
-
-java.toolchain.languageVersion = JavaLanguageVersion.of(17)
-
-minecraft {
-    mappings channel: mapping_channel, version: mapping_version
-    copyIdeResources = true
-    runs {
-        configureEach {
-            workingDirectory project.file('run')
-            property 'forge.logging.markers', 'REGISTRIES'
-            property 'forge.logging.console.level', 'debug'
-            mods {
-                "${mod_id}" { source sourceSets.main }
-            }
-        }
-        client { property 'forge.enabledGameTestNamespaces', mod_id }
-        server { property 'forge.enabledGameTestNamespaces', mod_id; args '--nogui' }
+apply plugin: 'org.spongepowered.mixin'
+repositories {
+    maven {
+        url = 'https://repo.spongepowered.org/repository/maven-public/'
+        content { includeGroup 'org.spongepowered' }
     }
 }
-
-sourceSets.main.resources { srcDir 'src/generated/resources' }
-
-repositories {
-    mavenCentral()
-    maven { url = 'https://maven.minecraftforge.net/' }
-    maven { url = 'https://repo.spongepowered.org/repository/maven-public/' }
+mixin {
+    add sourceSets.main, 'divineartifacts.refmap.json'
+    config 'divineartifacts.mixins.json'
 }
-
 dependencies {
-    minecraft "net.minecraftforge:forge:${minecraft_version}-${forge_version}"
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
 }
-
-mixin {
-    add sourceSets.main, "titaneraser.refmap.json"
-    config "titaneraser.mixins.json"
-}
-
-tasks.named('processResources', ProcessResources).configure {
-    var replaceProperties = [
-            minecraft_version: minecraft_version,
-            minecraft_version_range: minecraft_version_range,
-            forge_version: forge_version,
-            forge_version_range: forge_version_range,
-            loader_version_range: loader_version_range,
-            mod_id: mod_id,
-            mod_name: mod_name,
-            mod_license: mod_license,
-            mod_version: mod_version,
-            mod_authors: mod_authors,
-            mod_description: mod_description,
-    ]
-    inputs.properties replaceProperties
-    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
-        expand replaceProperties + [project: project]
-    }
-}
-
-tasks.named('jar', Jar).configure {
+jar {
     manifest {
-        attributes([
-                'Specification-Title'     : mod_id,
-                'Specification-Vendor'    : mod_authors,
-                'Specification-Version'   : '1',
-                'Implementation-Title'    : project.name,
-                'Implementation-Version'  : project.jar.archiveVersion,
-                'Implementation-Vendor'   : mod_authors,
-                'Implementation-Vendor-Id': project.group
-        ])
-    }
-    finalizedBy 'reobfJar'
-}
-
-tasks.withType(JavaCompile).configureEach {
-    options.encoding = 'UTF-8'
-}
-EOF
-
-# ---------- gradle.properties ----------
-cat > gradle.properties << 'EOF'
-org.gradle.jvmargs=-Xmx3G
-org.gradle.daemon=false
-
-minecraft_version=1.20.1
-minecraft_version_range=[1.20.1,1.21)
-forge_version=47.2.0
-forge_version_range=[47,)
-loader_version_range=[47,)
-
-mapping_channel=official
-mapping_version=1.20.1
-
-mod_id=titaneraser
-mod_name=Titan Eraser
-mod_license=MIT
-mod_version=2.0.0
-mod_group_id=com.example.titaneraser
-mod_authors=YourName
-mod_description=God-level existence overwrite artifact with absolute defense.
-EOF
-
-# ---------- mixins.json (最高优先级) ----------
-cat > src/main/resources/titaneraser.mixins.json << 'EOF'
-{
-  "required": true,
-  "minVersion": "0.8",
-  "package": "com.example.titaneraser.mixin",
-  "compatibilityLevel": "JAVA_17",
-  "refmap": "titaneraser.refmap.json",
-  "mixins": [
-    "PlayerMixin",
-    "EntityMixin",
-    "LivingEntityMixin",
-    "ServerPlayerMixin"
-  ],
-  "injectors": {
-    "defaultRequire": 0
-  }
-}
-EOF
-
-# ---------- OverwriteManager.java ----------
-cat > src/main/java/com/example/titaneraser/OverwriteManager.java << 'EOF'
-package com.example.titaneraser;
-
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.server.level.ServerPlayer;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-
-public final class OverwriteManager {
-    private static final String TAG = "TitanEraserOverwritten";
-    private static final Map<UUID, Integer> OVERWRITTEN = new ConcurrentHashMap<>();
-    private static final Map<UUID, Boolean> PLAYER_PROTECTED = new ConcurrentHashMap<>();
-
-    private OverwriteManager() {}
-
-    public static void mark(LivingEntity entity) {
-        if (entity == null) return;
-        try { entity.getPersistentData().putBoolean(TAG, true); } catch (Throwable ignored) {}
-        OVERWRITTEN.putIfAbsent(entity.getUUID(), 0);
-    }
-
-    public static boolean isOverwritten(LivingEntity entity) {
-        if (entity == null) return false;
-        if (OVERWRITTEN.containsKey(entity.getUUID())) return true;
-        try { return entity.getPersistentData().getBoolean(TAG); } catch (Throwable ignored) { return false; }
-    }
-
-    public static boolean isProtectedPlayer(Entity entity) {
-        if (!(entity instanceof Player player)) return false;
-        if (player.getMainHandItem().getItem() instanceof TitanEraserSword) {
-            PLAYER_PROTECTED.put(player.getUUID(), true);
-            return true;
-        }
-        return PLAYER_PROTECTED.getOrDefault(player.getUUID(), false);
-    }
-
-    public static void setProtected(Player player, boolean value) {
-        if (player != null) PLAYER_PROTECTED.put(player.getUUID(), value);
-    }
-
-    public static int incrementAndGetTicks(LivingEntity entity) {
-        return OVERWRITTEN.merge(entity.getUUID(), 1, Integer::sum);
-    }
-
-    public static int getTicks(LivingEntity entity) {
-        return OVERWRITTEN.getOrDefault(entity.getUUID(), 0);
-    }
-
-    public static void instakill(LivingEntity target, Player attacker) {
-        if (target == null || target.level().isClientSide) return;
-        if (attacker != null && target == attacker) return;
-
-        mark(target);
-        try { target.removeAllEffects(); } catch (Throwable ignored) {}
-        try { target.setAbsorptionAmount(0.0F); } catch (Throwable ignored) {}
-
-        DamageSource source = attacker != null
-                ? target.damageSources().playerAttack(attacker)
-                : target.damageSources().genericKill();
-
-        try { target.setHealth(0.0F); } catch (Throwable ignored) {}
-        try { if (target.isAlive()) target.die(source); } catch (Throwable ignored) {}
-        try { if (target.isAlive()) target.kill(); } catch (Throwable ignored) {}
-        try { if (target.isAlive() && getTicks(target) > 5) target.remove(Entity.RemovalReason.KILLED); } catch (Throwable ignored) {}
+        attributes 'MixinConfigs': 'divineartifacts.mixins.json'
     }
 }
 EOF
+mv build.gradle.new build.gradle
 
-# ---------- PlayerMixin.java (核心攻击 + 防御) ----------
-cat > src/main/java/com/example/titaneraser/mixin/PlayerMixin.java << 'EOF'
-package com.example.titaneraser.mixin;
-
-import com.example.titaneraser.OverwriteManager;
-import com.example.titaneraser.TitanEraserSword;
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-
-@Mixin(value = Player.class, priority = Integer.MAX_VALUE)
-public abstract class PlayerMixin {
-
-    @Inject(method = "attack", at = @At("HEAD"))
-    private void titaneraser$attack(Entity target, CallbackInfo ci) {
-        Player self = (Player) (Object) this;
-        if (target instanceof LivingEntity living && self.getMainHandItem().getItem() instanceof TitanEraserSword) {
-            OverwriteManager.instakill(living, self);
-        }
-    }
-
-    // 防御：拦截Boss对玩家执行的 setHealth(0) / kill()
-    @Inject(method = "setHealth", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$setHealth(float health, CallbackInfo ci) {
-        Player self = (Player) (Object) this;
-        if (OverwriteManager.isProtectedPlayer(self)) {
-            if (health < self.getHealth()) {
-                ci.cancel();
-            }
-        }
-    }
-
-    @Inject(method = "kill", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$kill(CallbackInfo ci) {
-        Player self = (Player) (Object) this;
-        if (OverwriteManager.isProtectedPlayer(self)) {
-            ci.cancel();
-        }
-    }
-}
-EOF
-
-# ---------- ServerPlayerMixin.java (服务器端玩家防御) ----------
-cat > src/main/java/com/example/titaneraser/mixin/ServerPlayerMixin.java << 'EOF'
-package com.example.titaneraser.mixin;
-
-import com.example.titaneraser.OverwriteManager;
-import net.minecraft.server.level.ServerPlayer;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-
-@Mixin(value = ServerPlayer.class, priority = Integer.MAX_VALUE)
-public abstract class ServerPlayerMixin {
-
-    @Inject(method = "kill", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$kill(CallbackInfo ci) {
-        ServerPlayer self = (ServerPlayer) (Object) this;
-        if (OverwriteManager.isProtectedPlayer(self)) {
-            ci.cancel();
-        }
-    }
-}
-EOF
-
-# ---------- EntityMixin.java ----------
-cat > src/main/java/com/example/titaneraser/mixin/EntityMixin.java << 'EOF'
-package com.example.titaneraser.mixin;
-
-import com.example.titaneraser.OverwriteManager;
-import com.example.titaneraser.TitanEraserSword;
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-
-@Mixin(value = Entity.class, priority = Integer.MAX_VALUE)
-public abstract class EntityMixin {
-
-    @Inject(method = "isAlive", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$isAlive(CallbackInfoReturnable<Boolean> cir) {
-        Entity self = (Entity) (Object) this;
-        if (self instanceof LivingEntity living && OverwriteManager.isOverwritten(living)) {
-            cir.setReturnValue(false);
-        }
-    }
-
-    @Inject(method = "isRemoved", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$isRemoved(CallbackInfoReturnable<Boolean> cir) {
-        Entity self = (Entity) (Object) this;
-        if (self instanceof LivingEntity living && OverwriteManager.isOverwritten(living) && OverwriteManager.getTicks(living) > 10) {
-            cir.setReturnValue(true);
-        }
-    }
-
-    @Inject(method = "isInvulnerableTo", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$isInvulnerableTo(DamageSource source, CallbackInfoReturnable<Boolean> cir) {
-        if (source.getEntity() instanceof Player player && player.getMainHandItem().getItem() instanceof TitanEraserSword) {
-            cir.setReturnValue(false);
-        }
-    }
-}
-EOF
-
-# ---------- LivingEntityMixin.java (核心击杀 + 防复活) ----------
-cat > src/main/java/com/example/titaneraser/mixin/LivingEntityMixin.java << 'EOF'
-package com.example.titaneraser.mixin;
-
-import com.example.titaneraser.OverwriteManager;
-import com.example.titaneraser.TitanEraserSword;
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-
-@Mixin(value = LivingEntity.class, priority = Integer.MAX_VALUE)
-public abstract class LivingEntityMixin {
-
-    // 直接拦截Boss的受伤逻辑，取消其一切减伤/锁血/无敌帧
-    @Inject(method = "hurt", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$hurt(DamageSource source, float amount, CallbackInfoReturnable<Boolean> cir) {
-        LivingEntity self = (LivingEntity) (Object) this;
-        if (source.getEntity() instanceof Player player && player.getMainHandItem().getItem() instanceof TitanEraserSword) {
-            OverwriteManager.instakill(self, player);
-            cir.setReturnValue(false);
-        }
-    }
-
-    @Inject(method = "getHealth", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$getHealth(CallbackInfoReturnable<Float> cir) {
-        LivingEntity self = (LivingEntity) (Object) this;
-        if (OverwriteManager.isOverwritten(self)) cir.setReturnValue(0.0F);
-    }
-
-    @Inject(method = "isDeadOrDying", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$isDeadOrDying(CallbackInfoReturnable<Boolean> cir) {
-        LivingEntity self = (LivingEntity) (Object) this;
-        if (OverwriteManager.isOverwritten(self)) cir.setReturnValue(true);
-    }
-
-    // 强制推进死亡，防止Boss锁血或复活
-    @Inject(method = "tickDeath", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$tickDeath(CallbackInfo ci) {
-        LivingEntity self = (LivingEntity) (Object) this;
-        if (self.level().isClientSide) return;
-
-        if (OverwriteManager.isOverwritten(self)) {
-            try { self.setHealth(0.0F); } catch (Throwable ignored) {}
-            try { if (self.isAlive()) self.remove(Entity.RemovalReason.KILLED); } catch (Throwable ignored) {}
-            ci.cancel();
-        }
-    }
-
-    // 服务端tick兜底，防止Boss在被标记后继续行动或回血
-    @Inject(method = "tick", at = @At("HEAD"))
-    private void titaneraser$tick(CallbackInfo ci) {
-        LivingEntity self = (LivingEntity) (Object) this;
-        if (self.level().isClientSide || !OverwriteManager.isOverwritten(self)) return;
-
-        int ticks = OverwriteManager.incrementAndGetTicks(self);
-        try { self.setAbsorptionAmount(0.0F); } catch (Throwable ignored) {}
-        try { self.setHealth(0.0F); } catch (Throwable ignored) {}
-        try { if (self.isAlive() && !self.isDeadOrDying()) self.die(self.damageSources().genericKill()); } catch (Throwable ignored) {}
-
-        if (ticks > 5) {
-            try { self.remove(Entity.RemovalReason.KILLED); } catch (Throwable ignored) {}
-        }
-    }
-}
-EOF
-
-# ---------- TitanEraserMod.java ----------
-cat > src/main/java/com/example/titaneraser/TitanEraserMod.java << 'EOF'
-package com.example.titaneraser;
+cat > src/main/java/com/example/divineartifacts/DivineArtifacts.java <<'EOF'
+package com.example.divineartifacts;
 
 import net.minecraft.world.item.CreativeModeTabs;
 import net.minecraft.world.item.Item;
@@ -428,177 +57,609 @@ import net.minecraftforge.registries.DeferredRegister;
 import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 
-@Mod(TitanEraserMod.MODID)
-public class TitanEraserMod {
-    public static final String MODID = "titaneraser";
+@Mod(DivineArtifacts.MODID)
+public class DivineArtifacts {
+    public static final String MODID = "divineartifacts";
     public static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MODID);
-    public static final RegistryObject<Item> TITAN_ERASER = ITEMS.register("titan_eraser", TitanEraserSword::new);
+    public static final RegistryObject<Item> BLADE = ITEMS.register("annihilation_blade",
+            () -> new AnnihilationBladeItem(new Item.Properties().stacksTo(1).fireResistant()));
 
-    public TitanEraserMod() {
+    public DivineArtifacts() {
         IEventBus bus = FMLJavaModLoadingContext.get().getModEventBus();
         ITEMS.register(bus);
-        bus.addListener(this::addCreative);
+        bus.addListener(this::tab);
     }
 
-    private void addCreative(BuildCreativeModeTabContentsEvent event) {
-        if (event.getTabKey() == CreativeModeTabs.COMBAT) {
-            event.accept(TITAN_ERASER);
+    private void tab(BuildCreativeModeTabContentsEvent e) {
+        if (e.getTabKey() == CreativeModeTabs.COMBAT) e.accept(BLADE.get());
+    }
+}
+EOF
+
+cat > src/main/java/com/example/divineartifacts/BladeUtil.java <<'EOF'
+package com.example.divineartifacts;
+
+import com.example.divineartifacts.mixin.EntityAccessor;
+import com.example.divineartifacts.mixin.LivingEntityAccessor;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LightningBolt;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.entity.PartEntity;
+
+public final class BladeUtil {
+    private static final ThreadLocal<Boolean> EX = ThreadLocal.withInitial(() -> false);
+
+    private BladeUtil() {}
+
+    public static boolean holding(Player p) {
+        return p.getMainHandItem().getItem() instanceof AnnihilationBladeItem
+                || p.getOffhandItem().getItem() instanceof AnnihilationBladeItem;
+    }
+
+    public static boolean executing() { return EX.get(); }
+    public static void begin() { EX.set(true); }
+    public static void end() { EX.set(false); }
+
+    public static void strike(Level l, Vec3 pos, boolean visual) {
+        LightningBolt b = EntityType.LIGHTNING_BOLT.create(l);
+        if (b != null) {
+            b.moveTo(pos);
+            b.setVisualOnly(visual);
+            l.addFreshEntity(b);
+        }
+    }
+
+    // 字段级抹除：直写血量 + removalReason，绕过任何重写/锁血/复活
+    public static void erase(Entity t) {
+        if (t == null) return;
+
+        if (t instanceof PartEntity<?> part) {
+            Entity parent = part.getParent();
+            if (parent != null) t = parent;
+        }
+
+        begin();
+        try {
+            if (t instanceof LivingEntity l) {
+                l.invulnerableTime = 0;
+                try { l.hurt(l.level().damageSources().genericKill(), Float.MAX_VALUE); } catch (Throwable ignored) {}
+                if (!t.isRemoved()) {
+                    try { l.getEntityData().set(LivingEntityAccessor.da$healthId(), 0.0f); } catch (Throwable ignored) {}
+                    if (l instanceof Player) {
+                        try { l.die(l.level().damageSources().genericKill()); } catch (Throwable ignored) {}
+                    }
+                }
+            }
+
+            // 多部件 Boss：把每个 PartEntity 也标记为 KILLED
+            try {
+                for (PartEntity<?> part : t.getParts()) {
+                    if (part != null) ((EntityAccessor) part).da$setRemovalReason(Entity.RemovalReason.KILLED);
+                }
+            } catch (Throwable ignored) {}
+
+            if (!t.isRemoved()) {
+                try { t.setRemoved(Entity.RemovalReason.KILLED); } catch (Throwable ignored) {}
+            }
+            try { ((EntityAccessor) t).da$setRemovalReason(Entity.RemovalReason.KILLED); } catch (Throwable ignored) {}
+        } finally {
+            end();
         }
     }
 }
 EOF
 
-# ---------- TitanEraserSword.java ----------
-cat > src/main/java/com/example/titaneraser/TitanEraserSword.java << 'EOF'
-package com.example.titaneraser;
+cat > src/main/java/com/example/divineartifacts/AnnihilationBladeItem.java <<'EOF'
+package com.example.divineartifacts;
 
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResultHolder;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Rarity;
 import net.minecraft.world.item.SwordItem;
 import net.minecraft.world.item.Tiers;
+import net.minecraft.world.item.TooltipFlag;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import org.jetbrains.annotations.Nullable;
 
-public class TitanEraserSword extends SwordItem {
-    public TitanEraserSword() {
-        super(Tiers.NETHERITE, 9999, -2.4F, new Item.Properties().fireResistant());
+import java.util.List;
+import java.util.function.Predicate;
+
+public class AnnihilationBladeItem extends SwordItem {
+    private static final AABB WORLD = new AABB(-29999999, -2048, -29999999, 29999999, 2048, 29999999);
+
+    public AnnihilationBladeItem(Properties p) {
+        super(Tiers.NETHERITE, 96, 1024f, p);
+    }
+
+    @Override public Rarity getRarity(ItemStack s) { return Rarity.EPIC; }
+
+    @Override
+    public boolean hurtEnemy(ItemStack s, LivingEntity t, LivingEntity a) {
+        if (!a.level().isClientSide) {
+            BladeUtil.strike(a.level(), t.position(), true);
+            BladeUtil.erase(t);
+        }
+        return super.hurtEnemy(s, t, a);
     }
 
     @Override
-    public boolean hurtEnemy(ItemStack stack, LivingEntity target, LivingEntity attacker) {
-        if (!target.level().isClientSide && attacker instanceof Player player) {
-            OverwriteManager.instakill(target, player);
+    public InteractionResultHolder<ItemStack> use(Level l, Player p, InteractionHand h) {
+        ItemStack s = p.getItemInHand(h);
+        if (!l.isClientSide && l.getServer() != null) {
+            int n = 0;
+            for (ServerLevel sl : l.getServer().getAllLevels()) {
+                n += purge(sl, LivingEntity.class, e -> !(e instanceof Player) && e.isAlive());
+                n += purge(sl, EndCrystal.class, e -> true);
+            }
+            l.playSound(null, p.blockPosition(), SoundEvents.ENDER_DRAGON_DEATH, SoundSource.PLAYERS, 3f, 0.6f);
+            p.displayClientMessage(Component.translatable("item.divineartifacts.annihilation_blade.judgement", n), true);
+            p.getCooldowns().addCooldown(this, 100);
         }
-        return super.hurtEnemy(stack, target, attacker);
+        return InteractionResultHolder.sidedSuccess(s, l.isClientSide);
+    }
+
+    private <T extends Entity> int purge(ServerLevel sl, Class<T> c, Predicate<T> f) {
+        List<T> list = sl.getEntitiesOfClass(c, WORLD, f);
+        for (T e : list) BladeUtil.erase(e);
+        return list.size();
+    }
+
+    @Override
+    public void inventoryTick(ItemStack s, Level l, Entity e, int slot, boolean sel) {
+        if (sel && !l.isClientSide && e instanceof Player p)
+            p.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 40, 0, true, false));
+    }
+
+    @Override public boolean isFoil(ItemStack s) { return true; }
+
+    @Override
+    public void appendHoverText(ItemStack s, @Nullable Level l, List<Component> t, TooltipFlag f) {
+        t.add(Component.translatable("item.divineartifacts.annihilation_blade.desc1").withStyle(ChatFormatting.GRAY));
+        t.add(Component.translatable("item.divineartifacts.annihilation_blade.desc2").withStyle(ChatFormatting.GRAY));
+        t.add(Component.translatable("item.divineartifacts.annihilation_blade.desc3").withStyle(ChatFormatting.GOLD));
     }
 }
 EOF
 
-# ---------- TitanEraserEvents.java ----------
-cat > src/main/java/com/example/titaneraser/TitanEraserEvents.java << 'EOF'
-package com.example.titaneraser;
+cat > src/main/java/com/example/divineartifacts/BladeHandlers.java <<'EOF'
+package com.example.divineartifacts;
 
+import com.example.divineartifacts.mixin.EntityAccessor;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraftforge.event.entity.living.LivingHurtEvent;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.phys.AABB;
+import net.minecraftforge.entity.PartEntity;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.living.*;
+import net.minecraftforge.event.entity.player.AttackEntityEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 
-@Mod.EventBusSubscriber(modid = TitanEraserMod.MODID)
-public class TitanEraserEvents {
+import java.util.List;
+
+@Mod.EventBusSubscriber(modid = DivineArtifacts.MODID)
+public class BladeHandlers {
+    private static boolean shielded(Player p) {
+        return !BladeUtil.executing() && BladeUtil.holding(p);
+    }
+
+    @SubscribeEvent
+    public static void onAttack(AttackEntityEvent e) {
+        Player p = e.getEntity();
+        if (p.level().isClientSide) return;
+        ItemStack s = p.getMainHandItem();
+        if (!(s.getItem() instanceof AnnihilationBladeItem)) return;
+
+        Entity t = e.getTarget();
+        if (t instanceof PartEntity<?> part) t = part.getParent();
+        if (t == null || t == p || !t.isAlive()) return;
+
+        BladeUtil.strike(p.level(), t.position(), true);
+        BladeUtil.erase(t);
+        e.setCanceled(true);
+    }
+
+    @SubscribeEvent
+    public static void onTick(TickEvent.PlayerTickEvent e) {
+        if (e.phase != TickEvent.Phase.END) return;
+        Player p = e.player;
+        if (p.level().isClientSide || !BladeUtil.holding(p)) return;
+
+        if (p.getHealth() < p.getMaxHealth()) p.setHealth(p.getMaxHealth());
+        p.invulnerableTime = 0;
+        p.hurtTime = 0;
+        p.clearFire();
+        p.setRemainingFireTicks(0);
+        p.fallDistance = 0;
+
+        // 只清除负面效果，不清正面 buff
+        try {
+            p.getActiveEffects().stream()
+                    .filter(x -> !x.getEffect().isBeneficial())
+                    .map(x -> x.getEffect())
+                    .toList()
+                    .forEach(p::removeEffect);
+        } catch (Throwable ignored) {}
+
+        p.addEffect(new MobEffectInstance(MobEffects.FIRE_RESISTANCE, 40, 0, true, false));
+        p.getFoodData().setFoodLevel(20);
+        p.getFoodData().setSaturation(20f);
+
+        AABB aura = p.getBoundingBox().inflate(128);
+        List<LivingEntity> near = p.level().getEntitiesOfClass(LivingEntity.class, aura,
+                x -> x != p && x.isAlive() && !(x instanceof Player));
+        for (LivingEntity x : near) BladeUtil.erase(x);
+    }
+
+    // 服务端兜底：防止 Boss 绕过事件直接写 removalReason/血量把玩家移除
+    @SubscribeEvent
+    public static void onServerTick(TickEvent.ServerTickEvent e) {
+        if (e.phase != TickEvent.Phase.END || e.getServer() == null) return;
+        for (ServerPlayer p : e.getServer().getPlayerList().getPlayers()) {
+            if (!BladeUtil.holding(p)) continue;
+            try {
+                EntityAccessor acc = (EntityAccessor) (Entity) p;
+                if (acc.da$getRemovalReason() != null
+                        && !(p.hasDisconnected() || p.getServer() == null || !p.getServer().isRunning())) {
+                    acc.da$setRemovalReason(null);
+                }
+            } catch (Throwable ignored) {}
+
+            try {
+                if (p.getHealth() <= 0 || p.isDeadOrDying()) {
+                    p.setHealth(p.getMaxHealth());
+                    p.deathTime = 0;
+                }
+            } catch (Throwable ignored) {}
+        }
+    }
+
     @SubscribeEvent(priority = EventPriority.HIGHEST)
-    public static void onLivingHurt(LivingHurtEvent event) {
-        if (!(event.getSource().getEntity() instanceof Player player)) return;
-        if (!(player.getMainHandItem().getItem() instanceof TitanEraserSword)) return;
+    public static void a(LivingAttackEvent e) {
+        if (e.getEntity() instanceof Player p && shielded(p)) e.setCanceled(true);
+    }
 
-        LivingEntity target = event.getEntity();
-        if (target == player || target.level().isClientSide) return;
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void h(LivingHurtEvent e) {
+        if (e.getEntity() instanceof Player p && shielded(p)) e.setCanceled(true);
+    }
 
-        event.setAmount(Float.MAX_VALUE);
-        OverwriteManager.instakill(target, player);
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void d(LivingDamageEvent e) {
+        if (e.getEntity() instanceof Player p && shielded(p)) e.setCanceled(true);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void de(LivingDeathEvent e) {
+        if (e.getEntity() instanceof Player p && shielded(p)) {
+            e.setCanceled(true);
+            p.setHealth(p.getMaxHealth());
+            p.deathTime = 0;
+        }
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void k(LivingKnockBackEvent e) {
+        if (e.getEntity() instanceof Player p && shielded(p)) e.setCanceled(true);
+    }
+
+    @SubscribeEvent(priority = EventPriority.HIGHEST)
+    public static void ef(MobEffectEvent.Added e) {
+        if (e.getEntity() instanceof Player p && shielded(p) && !e.getEffectInstance().getEffect().isBeneficial())
+            e.setCanceled(true);
     }
 }
 EOF
 
-# ---------- mods.toml ----------
-cat > src/main/resources/META-INF/mods.toml << 'EOF'
+echo ">>> Write mixins"
+
+cat > src/main/java/com/example/divineartifacts/mixin/EntityAccessor.java <<'EOF'
+package com.example.divineartifacts.mixin;
+
+import net.minecraft.world.entity.Entity;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.gen.Accessor;
+
+@Mixin(Entity.class)
+public interface EntityAccessor {
+    @Accessor("removalReason")
+    Entity.RemovalReason da$getRemovalReason();
+
+    @Accessor("removalReason")
+    void da$setRemovalReason(Entity.RemovalReason reason);
+}
+EOF
+
+cat > src/main/java/com/example/divineartifacts/mixin/LivingEntityAccessor.java <<'EOF'
+package com.example.divineartifacts.mixin;
+
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.world.entity.LivingEntity;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.gen.Accessor;
+
+@Mixin(LivingEntity.class)
+public interface LivingEntityAccessor {
+    @Accessor("DATA_HEALTH_ID")
+    static EntityDataAccessor<Float> da$healthId() {
+        throw new AssertionError();
+    }
+}
+EOF
+
+cat > src/main/java/com/example/divineartifacts/mixin/LivingEntityMixin.java <<'EOF'
+package com.example.divineartifacts.mixin;
+
+import com.example.divineartifacts.BladeUtil;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+@Mixin(LivingEntity.class)
+public abstract class LivingEntityMixin {
+
+    @Inject(method = "hurt", at = @At("HEAD"), cancellable = true)
+    private void da$blockDamage(DamageSource src, float amt, CallbackInfoReturnable<Boolean> cir) {
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (!BladeUtil.executing() && self instanceof Player p && BladeUtil.holding(p))
+            cir.setReturnValue(false);
+    }
+
+    @Inject(method = "setHealth", at = @At("HEAD"), cancellable = true)
+    private void da$lockHealth(float amt, CallbackInfo ci) {
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (!BladeUtil.executing() && self instanceof Player p && BladeUtil.holding(p) && amt < self.getMaxHealth()) {
+            ci.cancel();
+            self.setHealth(self.getMaxHealth());
+        }
+    }
+
+    @Inject(method = "die", at = @At("HEAD"), cancellable = true)
+    private void da$blockDeath(DamageSource src, CallbackInfo ci) {
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (!BladeUtil.executing() && self instanceof Player p && BladeUtil.holding(p))
+            ci.cancel();
+    }
+}
+EOF
+
+cat > src/main/java/com/example/divineartifacts/mixin/PlayerMixin.java <<'EOF'
+package com.example.divineartifacts.mixin;
+
+import com.example.divineartifacts.BladeUtil;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.player.Player;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+@Mixin(Player.class)
+public abstract class PlayerMixin {
+
+    @Inject(method = "hurt", at = @At("HEAD"), cancellable = true)
+    private void da$blockDamage(DamageSource src, float amt, CallbackInfoReturnable<Boolean> cir) {
+        Player self = (Player) (Object) this;
+        if (!BladeUtil.executing() && BladeUtil.holding(self))
+            cir.setReturnValue(false);
+    }
+}
+EOF
+
+cat > src/main/java/com/example/divineartifacts/mixin/EntityMixin.java <<'EOF'
+package com.example.divineartifacts.mixin;
+
+import com.example.divineartifacts.BladeUtil;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+@Mixin(Entity.class)
+public abstract class EntityMixin {
+
+    @Inject(method = "setRemoved", at = @At("HEAD"), cancellable = true)
+    private void da$blockErasure(Entity.RemovalReason reason, CallbackInfo ci) {
+        Entity self = (Entity) (Object) this;
+        if ((reason == Entity.RemovalReason.KILLED || reason == Entity.RemovalReason.DISCARDED)
+                && !BladeUtil.executing() && self instanceof Player p && BladeUtil.holding(p)) {
+
+            boolean vanilla = p instanceof ServerPlayer sp
+                    && (sp.hasDisconnected() || sp.getServer() == null || !sp.getServer().isRunning());
+
+            if (!vanilla) ci.cancel();
+        }
+    }
+}
+EOF
+
+echo ">>> Generate mixins.json"
+
+MIXIN_DIR=src/main/java/com/example/divineartifacts/mixin
+json=""
+for f in "$MIXIN_DIR"/*.java; do
+  n=$(basename "$f" .java)
+  if ! grep -Eq "(class|interface)[[:space:]]+$n([[:space:]]|\{)" "$f"; then
+    echo "ERROR: $f does not declare $n"
+    exit 1
+  fi
+  if [ -z "$json" ]; then json="\"$n\""; else json="$json, \"$n\""; fi
+done
+
+mkdir -p src/main/resources/META-INF
+mkdir -p src/main/resources/assets/divineartifacts/lang
+mkdir -p src/main/resources/assets/divineartifacts/models/item
+mkdir -p src/main/resources/assets/divineartifacts/textures/item
+mkdir -p src/main/resources/data/divineartifacts/recipes
+
+cat > src/main/resources/divineartifacts.mixins.json <<EOF
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.example.divineartifacts.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "divineartifacts.refmap.json",
+  "mixins": [ $json ],
+  "injectors": { "defaultRequire": 0 }
+}
+EOF
+
+cat > src/main/resources/META-INF/mods.toml <<'EOF'
 modLoader="javafml"
-loaderVersion="${loader_version_range}"
-license="${mod_license}"
+loaderVersion="[47,)"
+license="MIT"
 
 [[mods]]
-modId="${mod_id}"
-version="${mod_version}"
-displayName="${mod_name}"
-authors="${mod_authors}"
-description='''${mod_description}'''
+modId="divineartifacts"
+version="1.7.0"
+displayName="Divine Artifacts"
+description='''Annihilation blade'''
 
-[[dependencies.${mod_id}]]
-    modId="forge"
-    mandatory=true
-    versionRange="${forge_version_range}"
-    ordering="NONE"
-    side="BOTH"
+[[dependencies.divineartifacts]]
+modId="forge"
+mandatory=true
+versionRange="[47,)"
+ordering="NONE"
+side="BOTH"
 
-[[dependencies.${mod_id}]]
-    modId="minecraft"
-    mandatory=true
-    versionRange="${minecraft_version_range}"
-    ordering="NONE"
-    side="BOTH"
+[[dependencies.divineartifacts]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+ordering="NONE"
+side="BOTH"
 EOF
 
-# ---------- pack.mcmeta ----------
-cat > src/main/resources/pack.mcmeta << 'EOF'
+cat > src/main/resources/pack.mcmeta <<'EOF'
+{ "pack": { "description": "Divine Artifacts", "pack_format": 15 } }
+EOF
+
+cat > src/main/resources/assets/divineartifacts/lang/zh_cn.json <<'EOF'
 {
-    "pack": {
-        "description": "${mod_id} resources",
-        "pack_format": 15
-    }
+  "item.divineartifacts.annihilation_blade": "虚空吞噬者·湮灭之刃",
+  "item.divineartifacts.annihilation_blade.desc1": "被动：128 格内非玩家生物每 tick 被字段级抹除",
+  "item.divineartifacts.annihilation_blade.desc2": "右键：全维度非玩家生物与末影水晶全灭（冷却 5 秒）",
+  "item.divineartifacts.annihilation_blade.desc3": "手持：免疫伤害/抹除/击退/负面 · 无攻击间隔 · 秒杀模式玩家",
+  "item.divineartifacts.annihilation_blade.judgement": "湮灭神罚：全维度 %s 个存在被抹除"
 }
 EOF
 
-# ---------- lang ----------
-cat > src/main/resources/assets/titaneraser/lang/en_us.json << 'EOF'
+cat > src/main/resources/assets/divineartifacts/lang/en_us.json <<'EOF'
 {
-    "item.titaneraser.titan_eraser": "Titan Eraser"
+  "item.divineartifacts.annihilation_blade": "Void Devourer: Blade of Annihilation",
+  "item.divineartifacts.annihilation_blade.desc1": "Passive: field-level erasure of non-player mobs within 128 blocks each tick",
+  "item.divineartifacts.annihilation_blade.desc2": "Use: erase all non-player mobs and end crystals in ALL dimensions (5s)",
+  "item.divineartifacts.annihilation_blade.desc3": "Held: immune to damage/erasure/knockback/harmful - no cooldown",
+  "item.divineartifacts.annihilation_blade.judgement": "Annihilation: %s entities erased"
 }
 EOF
 
-cat > src/main/resources/assets/titaneraser/lang/zh_cn.json << 'EOF'
+cat > src/main/resources/assets/divineartifacts/models/item/annihilation_blade.json <<'EOF'
 {
-    "item.titaneraser.titan_eraser": "源典·权限覆写"
+  "parent": "minecraft:item/handheld",
+  "textures": {
+    "layer0": "divineartifacts:item/annihilation_blade"
+  }
 }
 EOF
 
-# ---------- item model ----------
-cat > src/main/resources/assets/titaneraser/models/item/titan_eraser.json << 'EOF'
+cat > src/main/resources/data/divineartifacts/recipes/annihilation_blade.json <<'EOF'
 {
-    "parent": "minecraft:item/handheld",
-    "textures": {
-        "layer0": "titaneraser:item/titan_eraser"
-    }
+  "type": "minecraft:crafting_shaped",
+  "pattern": ["E", "N", "B"],
+  "key": {
+    "E": { "item": "minecraft:echo_shard" },
+    "N": { "item": "minecraft:nether_star" },
+    "B": { "item": "minecraft:netherite_sword" }
+  },
+  "result": { "item": "divineartifacts:annihilation_blade" }
 }
 EOF
 
-# ---------- .gitignore ----------
-cat > .gitignore << 'EOF'
-.gradle/
-build/
-run/
-*.iml
-.idea/
-.vscode/
-EOF
-
-# ---------- 生成 16x16 神器剑贴图 ----------
-python3 << 'PYEOF'
+# 生成 16x16 紫金神器剑贴图
+python3 <<'PYEOF'
 import os, struct, zlib
+
 width, height = 16, 16
 pixels = [[(0, 0, 0, 0) for _ in range(width)] for _ in range(height)]
-blade_core = (245, 250, 255, 255); blade_edge = (170, 40, 255, 255); guard = (255, 190, 30, 255); grip = (70, 15, 95, 255); pommel = (255, 220, 60, 255)
+
+blade_core = (245, 250, 255, 255)
+blade_edge = (170, 40, 255, 255)
+guard      = (255, 190, 30, 255)
+grip       = (70, 15, 95, 255)
+pommel     = (255, 220, 60, 255)
+
 for i in range(8):
     x, y = 5 + i, 10 - i
     if 0 <= x < width and 0 <= y < height:
         pixels[y][x] = blade_core
         if x + 1 < width: pixels[y][x + 1] = blade_edge
         if y + 1 < height: pixels[y + 1][x] = blade_edge
-for x, y in [(13, 1), (13, 2), (12, 1)]: pixels[y][x] = blade_core if (x, y) == (13, 1) else blade_edge
+
+for x, y in [(13, 1), (13, 2), (12, 1)]:
+    pixels[y][x] = blade_core if (x, y) == (13, 1) else blade_edge
+
 for x, y in [(4, 9), (5, 10), (6, 11), (7, 12), (5, 12), (6, 9), (7, 10), (8, 11), (3, 8), (4, 8)]:
-    if 0 <= x < width and 0 <= y < height: pixels[y][x] = guard
-for x, y in [(4, 11), (3, 12), (2, 13)]: pixels[y][x] = grip
-for x, y in [(1, 13), (1, 14), (2, 14)]: pixels[y][x] = pommel
+    if 0 <= x < width and 0 <= y < height:
+        pixels[y][x] = guard
+
+for x, y in [(4, 11), (3, 12), (2, 13)]:
+    pixels[y][x] = grip
+
+for x, y in [(1, 13), (1, 14), (2, 14)]:
+    pixels[y][x] = pommel
+
 raw = bytearray()
 for y in range(height):
     raw.append(0)
-    for x in range(width): raw.extend(struct.pack('BBBB', *pixels[y][x]))
-def chunk(tag, data): return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
-png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0)) + chunk(b'IDAT', zlib.compress(bytes(raw))) + chunk(b'IEND', b'')
-out_path = 'src/main/resources/assets/titaneraser/textures/item/titan_eraser.png'
+    for x in range(width):
+        r, g, b, a = pixels[y][x]
+        raw.extend(struct.pack('BBBB', r, g, b, a))
+
+def chunk(tag, data):
+    return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+
+png = b'\x89PNG\r\n\x1a\n'
+png += chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0))
+png += chunk(b'IDAT', zlib.compress(bytes(raw)))
+png += chunk(b'IEND', b'')
+
+out_path = 'src/main/resources/assets/divineartifacts/textures/item/annihilation_blade.png'
 os.makedirs(os.path.dirname(out_path), exist_ok=True)
-with open(out_path, 'wb') as f: f.write(png)
+with open(out_path, 'wb') as f:
+    f.write(png)
 print(f"Generated texture: {out_path} ({len(png)} bytes)")
 PYEOF
 
-echo "Files generated in $(pwd)"
+echo ">>> Done"
