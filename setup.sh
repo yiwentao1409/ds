@@ -156,7 +156,7 @@ cat > src/main/resources/titaneraser.mixins.json << 'EOF'
     "LivingEntityMixin"
   ],
   "injectors": {
-    "defaultRequire": 1
+    "defaultRequire": 0
   }
 }
 EOF
@@ -281,8 +281,11 @@ cat > src/main/java/com/example/titaneraser/mixin/EntityMixin.java << 'EOF'
 package com.example.titaneraser.mixin;
 
 import com.example.titaneraser.OverwriteManager;
+import com.example.titaneraser.TitanEraserSword;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -308,6 +311,15 @@ public abstract class EntityMixin {
             cir.setReturnValue(true);
         }
     }
+
+    // 正确注入到 Entity 父类中
+    @Inject(method = "isInvulnerableTo", at = @At("HEAD"), cancellable = true)
+    private void titaneraser$isInvulnerableTo(DamageSource source, CallbackInfoReturnable<Boolean> cir) {
+        if (source.getEntity() instanceof Player player
+                && player.getMainHandItem().getItem() instanceof TitanEraserSword) {
+            cir.setReturnValue(false);
+        }
+    }
 }
 EOF
 
@@ -316,11 +328,8 @@ cat > src/main/java/com/example/titaneraser/mixin/LivingEntityMixin.java << 'EOF
 package com.example.titaneraser.mixin;
 
 import com.example.titaneraser.OverwriteManager;
-import com.example.titaneraser.TitanEraserSword;
-import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -343,14 +352,6 @@ public abstract class LivingEntityMixin {
         LivingEntity self = (LivingEntity) (Object) this;
         if (OverwriteManager.isOverwritten(self)) {
             cir.setReturnValue(true);
-        }
-    }
-
-    @Inject(method = "isInvulnerableTo", at = @At("HEAD"), cancellable = true)
-    private void titaneraser$isInvulnerableTo(DamageSource source, CallbackInfoReturnable<Boolean> cir) {
-        if (source.getEntity() instanceof Player player
-                && player.getMainHandItem().getItem() instanceof TitanEraserSword) {
-            cir.setReturnValue(false);
         }
     }
 
@@ -520,6 +521,12 @@ cat > src/main/resources/assets/titaneraser/lang/en_us.json << 'EOF'
 }
 EOF
 
+cat > src/main/resources/assets/titaneraser/lang/zh_cn.json << 'EOF'
+{
+    "item.titaneraser.titan_eraser": "源典·权限覆写"
+}
+EOF
+
 # ---------- item model ----------
 cat > src/main/resources/assets/titaneraser/models/item/titan_eraser.json << 'EOF'
 {
@@ -540,20 +547,19 @@ run/
 .vscode/
 EOF
 
-# ---------- 生成 16x16 神器剑贴图（纯 Python 标准库，无外部依赖） ----------
+# ---------- 生成 16x16 神器剑贴图 ----------
 python3 << 'PYEOF'
 import os, struct, zlib
 
 width, height = 16, 16
 pixels = [[(0, 0, 0, 0) for _ in range(width)] for _ in range(height)]
 
-blade_core = (245, 250, 255, 255)   # 白青色剑芯
-blade_edge = (170, 40, 255, 255)    # 紫边
-guard      = (255, 190, 30, 255)    # 金色护手
-grip       = (70, 15, 95, 255)      # 深紫握柄
-pommel     = (255, 220, 60, 255)    # 金色剑首
+blade_core = (245, 250, 255, 255)
+blade_edge = (170, 40, 255, 255)
+guard      = (255, 190, 30, 255)
+grip       = (70, 15, 95, 255)
+pommel     = (255, 220, 60, 255)
 
-# 剑刃（从右下到左上）
 for i in range(8):
     x = 5 + i
     y = 10 - i
@@ -564,20 +570,16 @@ for i in range(8):
         if y + 1 < height:
             pixels[y + 1][x] = blade_edge
 
-# 剑尖
 for x, y in [(13, 1), (13, 2), (12, 1)]:
     pixels[y][x] = blade_core if (x, y) == (13, 1) else blade_edge
 
-# 护手
 for x, y in [(4, 9), (5, 10), (6, 11), (7, 12), (5, 12), (6, 9), (7, 10), (8, 11), (3, 8), (4, 8)]:
     if 0 <= x < width and 0 <= y < height:
         pixels[y][x] = guard
 
-# 握柄
 for x, y in [(4, 11), (3, 12), (2, 13)]:
     pixels[y][x] = grip
 
-# 剑首
 for x, y in [(1, 13), (1, 14), (2, 14)]:
     pixels[y][x] = pommel
 
